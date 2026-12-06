@@ -1,6 +1,6 @@
 # Fork handover
 
-A private fork of [pingdotgg/t3code](https://github.com/pingdotgg/t3code), based on tag `v0.1.13`.
+A fork of [pingdotgg/t3code](https://github.com/pingdotgg/t3code), based on tag `v0.1.13`.
 Branch: `sidebar-nested-children`.
 
 ## What the fork changes
