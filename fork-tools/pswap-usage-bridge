@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Local bridge: serves the pswap account pool's usage in T3 Code's
+"HTTP quota source" format (Settings -> Providers -> Usage providers).
+
+Listens on 127.0.0.1 only. GET /  ->  {"version": 1, "accounts": [...]}
+Emails never leave this machine; labels use the part before the @.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = int(os.environ.get("PSWAP_BRIDGE_PORT", "47411"))
+PSWAP = os.path.expanduser("~/.local/bin/pswap")
+CACHE_SECONDS = 30
+_cache = {"at": 0.0, "body": None}
+
+
+def _window(win_id, kind, label, data):
+    if not isinstance(data, dict) or data.get("pct") is None:
+        return None
+    out = {
+        "id": win_id,
+        "kind": kind,
+        "label": label,
+        "usedPercent": max(0, min(100, float(data["pct"]))),
+    }
+    resets = data.get("resetsAt")
+    if resets:
+        try:
+            moment = datetime.fromisoformat(str(resets).replace("Z", "+00:00"))
+            out["resetsAt"] = moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            pass
+    return out
+
+
+def build():
+    raw = subprocess.run(
+        [PSWAP, "list", "--json"], capture_output=True, text=True, timeout=60
+    )
+    if raw.returncode != 0:
+        raise RuntimeError(raw.stderr.strip()[:300] or "pswap list failed")
+    data = json.loads(raw.stdout)
+    accounts = []
+    for acct in data.get("accounts", []):
+        number = acct.get("number")
+        name = (acct.get("alias") or str(acct.get("email") or "").split("@")[0]) or "account"
+        plan = (acct.get("plan") or {}).get("label")
+        parts = [f"#{number} {name}"]
+        if plan:
+            parts.append(plan)
+        if acct.get("active"):
+            parts.append("ACTIVE")
+        if acct.get("disabled"):
+            parts.append("disabled")
+        status = acct.get("usageStatus")
+        if status and status != "ok":
+            parts.append(f"usage {status}")
+        age = acct.get("usageAgeSeconds")
+        if isinstance(age, (int, float)) and age > 600:
+            parts.append(f"as of {int(age // 60)}m ago")
+        usage = acct.get("usage") or {}
+        windows = [
+            _window("session", "session", "5-hour session", usage.get("fiveHour")),
+            _window("weekly", "weekly", "Weekly", usage.get("sevenDay")),
+        ]
+        for scoped in usage.get("scoped") or []:
+            label = str(scoped.get("name") or "model")
+            windows.append(
+                _window(f"weekly-{label.lower()}", "weekly", f"Weekly · {label}", scoped)
+            )
+        entry = {
+            "id": f"pswap-{number}",
+            "label": " · ".join(parts),
+            "windows": [w for w in windows if w],
+        }
+        if acct.get("active"):
+            # Binds the active account's bars to the Claude instance's thread details card.
+            entry["providerInstanceId"] = os.environ.get(
+                "PSWAP_BRIDGE_PROVIDER_INSTANCE", "claudeAgent"
+            )
+        accounts.append(entry)
+    return json.dumps({"version": 1, "accounts": accounts}).encode()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        now = time.time()
+        try:
+            if _cache["body"] is None or now - _cache["at"] > CACHE_SECONDS:
+                _cache["body"] = build()
+                _cache["at"] = now
+            body, code = _cache["body"], 200
+        except Exception as error:  # noqa: BLE001 - report any failure to the caller
+            body, code = json.dumps({"error": str(error)}).encode(), 502
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+if __name__ == "__main__":
+    if "--once" in sys.argv:
+        sys.stdout.write(build().decode() + "\n")
+    else:
+        ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

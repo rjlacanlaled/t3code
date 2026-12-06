@@ -594,6 +594,66 @@ export async function deleteSelectedThreadEntries<
  * `delegatedUnderParent` holds the tasks linked environments run for a thread
  * the sidebar lists, by thread key; they show under that thread, as subagents do.
  */
+/**
+ * Fork addition: the threads the lists hide under a parent (subagents and tasks
+ * delegated from a listed parent), grouped by the parent's thread key in list order,
+ * so the sidebar can draw them as indented rows beneath it.
+ */
+export function groupSidebarChildThreads<
+  T extends Pick<SidebarThreadSummary, "archivedAt" | "environmentId" | "id" | "lineage"> & {
+    delegatedFrom?: { environmentId: T["environmentId"]; threadId: T["id"] } | null | undefined;
+  },
+>(
+  threads: readonly T[],
+  delegatedUnderParent: ReadonlySet<string>,
+  /** When given, only live children, and the children above a live one, are kept. */
+  isLive?: (thread: T) => boolean,
+): ReadonlyMap<string, T[]> {
+  const byParent = new Map<string, T[]>();
+  for (const thread of threads) {
+    if (thread.archivedAt !== null) continue;
+    if (thread.lineage.sideChat === true || thread.lineage.workflowStep === true) continue;
+    const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    let parentKey: string | null = null;
+    if (thread.delegatedFrom != null && delegatedUnderParent.has(key)) {
+      parentKey = scopedThreadKey(
+        scopeThreadRef(thread.delegatedFrom.environmentId, thread.delegatedFrom.threadId),
+      );
+    } else if (
+      thread.lineage.relationshipToParent === "subagent" &&
+      thread.lineage.parentThreadId !== null
+    ) {
+      parentKey = scopedThreadKey(
+        scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId),
+      );
+    }
+    if (parentKey === null || parentKey === key) continue;
+    const siblings = byParent.get(parentKey);
+    if (siblings) siblings.push(thread);
+    else byParent.set(parentKey, [thread]);
+  }
+  if (isLive === undefined) return byParent;
+  const keyOf = (thread: T) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+  const kept = new Map<string, boolean>();
+  const keep = (thread: T, depth = 0): boolean => {
+    const key = keyOf(thread);
+    const known = kept.get(key);
+    if (known !== undefined) return known;
+    kept.set(key, false);
+    const result =
+      isLive(thread) ||
+      (depth < 8 && (byParent.get(key) ?? []).some((child) => keep(child, depth + 1)));
+    kept.set(key, result);
+    return result;
+  };
+  const live = new Map<string, T[]>();
+  for (const [parentKey, siblings] of byParent) {
+    const shown = siblings.filter((thread) => keep(thread));
+    if (shown.length > 0) live.set(parentKey, shown);
+  }
+  return live;
+}
+
 export function filterSidebarV2VisibleThreads<
   T extends Pick<SidebarThreadSummary, "archivedAt" | "environmentId" | "id" | "lineage"> & {
     projectId: string;

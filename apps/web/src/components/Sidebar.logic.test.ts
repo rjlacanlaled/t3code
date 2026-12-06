@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import {
+  groupSidebarChildThreads,
   ADD_PROJECT_SCOPE_ITEM_VALUE,
   filterSidebarProjectScopeItems,
   shouldCreateNewThreadInCurrentProject,
@@ -1854,5 +1855,67 @@ describe("filterSidebarProjectScopeItems", () => {
 
     expect(filter("")).toEqual([ADD_PROJECT_SCOPE_ITEM_VALUE, "all", "p1"]);
     expect(filter("project")).toEqual(["p1"]);
+  });
+});
+
+describe("groupSidebarChildThreads", () => {
+  const env = EnvironmentId.make("environment-local");
+  const shell = (id: string, lineage: Record<string, unknown> = {}, extra: object = {}) => ({
+    id: ThreadId.make(id),
+    environmentId: env,
+    archivedAt: null as string | null,
+    lineage: {
+      rootThreadId: ThreadId.make("parent"),
+      parentThreadId: null,
+      relationshipToParent: null,
+      ...lineage,
+    } as never,
+    ...extra,
+  });
+  const sub = { parentThreadId: ThreadId.make("parent"), relationshipToParent: "subagent" };
+
+  it("groups subagents and delegated tasks under their parent and skips the rest", () => {
+    const delegated = shell(
+      "delegated",
+      {},
+      {
+        delegatedFrom: { environmentId: env, threadId: ThreadId.make("parent") },
+      },
+    );
+    const grouped = groupSidebarChildThreads(
+      [
+        shell("parent"),
+        shell("child-a", sub),
+        shell("archived", sub, { archivedAt: "2026-03-09T10:00:00.000Z" }),
+        shell("side", { ...sub, relationshipToParent: "fork", sideChat: true }),
+        shell("step", { ...sub, workflowStep: true }),
+        shell("fork", { parentThreadId: ThreadId.make("parent"), relationshipToParent: "fork" }),
+        shell("grandchild", { ...sub, parentThreadId: ThreadId.make("child-a") }),
+        delegated,
+      ],
+      new Set([`${env}:delegated`]),
+    );
+    const ids = (key: string) => grouped.get(`${env}:${key}`)?.map((thread) => thread.id);
+    expect(ids("parent")).toEqual(["child-a", "delegated"]);
+    expect(ids("child-a")).toEqual(["grandchild"]);
+    expect(grouped.size).toBe(2);
+  });
+
+  it("keeps only live children and the children above them", () => {
+    const threads = [
+      shell("parent"),
+      shell("child-a", sub),
+      shell("child-b", sub),
+      shell("grandchild", { ...sub, parentThreadId: ThreadId.make("child-a") }),
+    ];
+    const grouped = groupSidebarChildThreads(
+      threads,
+      new Set(),
+      (thread) => thread.id === "grandchild",
+    );
+    const ids = (key: string) => grouped.get(`${env}:${key}`)?.map((thread) => thread.id);
+    expect(ids("parent")).toEqual(["child-a"]);
+    expect(ids("child-a")).toEqual(["grandchild"]);
+    expect(groupSidebarChildThreads(threads, new Set(), () => false).size).toBe(0);
   });
 });

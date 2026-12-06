@@ -1,0 +1,6 @@
+#!/bin/sh
+# claude-swap pointed at a second, independent set of Claude accounts for T3 Code.
+# Nothing here is shared with the default ~/.claude login. Edit the paths to move it.
+export CSWAP_DATA_DIR="$HOME/.claude-swap-paradev"
+export CLAUDE_CONFIG_DIR="$HOME/.claude-t3"
+exec "$HOME/dev/claude-swap/.venv/bin/cswap" "$@"
