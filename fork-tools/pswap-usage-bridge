@@ -14,7 +14,8 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PSWAP_BRIDGE_PORT", "47411"))
-PSWAP = os.path.expanduser("~/.local/bin/pswap")
+# Set PSWAP_BRIDGE_COMMAND to plain `cswap` on a machine with one shared set of accounts.
+PSWAP = os.environ.get("PSWAP_BRIDGE_COMMAND") or os.path.expanduser("~/.local/bin/pswap")
 CACHE_SECONDS = 30
 _cache = {"at": 0.0, "body": None}
 

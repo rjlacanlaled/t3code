@@ -143,9 +143,57 @@ The Mac setup keeps T3's Claude accounts apart from the default Claude Code logi
 
 All sign-ins are done by hand. Do not sign org MCP servers in from T3 threads.
 
-This pool exists on the Mac only. A remote host uses whatever single Claude account is signed
-in on that host, with no rotation, unless the same setup is repeated there (untested on
-Windows).
+This separate pool exists on the Mac only, because the Mac also has a default login that must
+stay apart. A host with one set of accounts for everything does not need `pswap`; see below.
+
+## Account rotation on a host with one set of accounts (plain cswap)
+
+Use this on a machine, such as the Windows host, where every project shares the same accounts.
+Stock claude-swap from PyPI is enough. Not tested on Windows; the commands are from
+claude-swap's README, which lists Windows as supported.
+
+1. Install it (needs Python; `uv` or `pipx`):
+
+   ```powershell
+   uv tool install claude-swap
+   ```
+
+2. Sign in to Claude Code with the first account, then save it:
+
+   ```powershell
+   cswap add
+   ```
+
+3. Add each further account. This prints a sign-in link; open it in a private browser window,
+   sign in to the other account and paste the code back:
+
+   ```powershell
+   cswap login
+   ```
+
+4. Check the pool: `cswap list`
+5. Turn on rotation. This loop switches to the account with the most quota left when the active
+   one nears its limit:
+
+   ```powershell
+   cswap auto --model Fable
+   ```
+
+   To keep it running unattended on Windows, register it to start at sign-in:
+
+   ```powershell
+   schtasks /Create /TN "cswap-auto" /SC ONLOGON /TR "\"$env:USERPROFILE\.local\bin\cswap.exe\" auto --model Fable"
+   ```
+
+**Pointing T3 at it: there is nothing to point.** cswap swaps the login in Claude Code's default
+config folder, and T3's Claude provider uses that same folder unless told otherwise. So leave
+**Settings → Providers → Claude → config folder** empty on that host. (The Mac sets it to
+`~/.claude-t3` only to keep the two sets apart.) On Windows and Linux a running session picks
+up the new account on its next message.
+
+Optional, to see the pool in **Usage → Limits** on that host: run `fork-tools/pswap-usage-bridge`
+there with `PSWAP_BRIDGE_COMMAND` set to the full path of `cswap`, and add
+`http://127.0.0.1:47411/` as an HTTP usage source in that host's settings.
 
 ## Updating from upstream
 
